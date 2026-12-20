@@ -1730,6 +1730,52 @@
       if (postLayer) ctx.drawImage(postLayer, 0, 0, postLayer.width, postLayer.height, 0, 0, w, h);
     }
 
+    // Reuse the actual rain trajectories inside each pool of lantern light.
+    function litRain(dim) {
+      var wind = windAt(animT, conf);
+      ctx.save();
+      ctx.lineWidth = 1.15;
+      for (var L of lanterns) {
+        var r = L.size * 5, cy = L.y + L.size;
+        var light = ctx.createRadialGradient(L.x, cy, 0, L.x, cy, r);
+        light.addColorStop(0, 'rgba(255,225,157,0.84)');
+        light.addColorStop(1, 'rgba(255,170,80,0)');
+        ctx.strokeStyle = light;
+        ctx.globalAlpha = dim * L.bright;
+        ctx.beginPath();
+        for (var d of drops) {
+          if (!d.layer || Math.abs(d.x-L.x)>r+d.len || Math.abs(d.y-cy)>r+d.len) continue;
+          var dx = (wind * RAIN_LAYERS[d.layer].wind + d.jitter) * d.len / d.speed;
+          ctx.moveTo(d.x,d.y);
+          ctx.lineTo(d.x-dx,d.y-d.len);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function brokenLight(L, y, dim) {
+      var strength = dim * L.bright * clamp((y-L.y)/(4*L.size),0,1);
+      if (strength < 0.01) return;
+      var reach = Math.min(h*0.44, L.size*14);
+      drawGlow(glowWarm,L.x,y+reach*0.24,L.size*2.6,reach*0.68,0.22*strength,0);
+      ctx.save();
+      ctx.fillStyle = '#ffcc80';
+      for (var j=0; j<86; j++) {
+        var u = j/86, phase = animT*2.3 + j*0.48;
+        var z = 3 + reach*u + Math.sin(phase)*1.8;
+        if (y+z>h+3) break;
+        var wave = Math.sin(phase)+0.55*Math.sin(j*1.72-animT*3);
+        var x = L.x + L.size*(0.18+u)*(wave+Math.sin(j*73.6+L.phase));
+        var span = L.size*(0.22+0.16*Math.cos(j*17+animT))*(1+u);
+        ctx.globalAlpha = strength*(1-u)*(0.31+0.23*Math.sin(j*4.2+phase));
+        ctx.beginPath();
+        ctx.ellipse(x,surfaceAt(x)+z,span,0.65+u,wave*0.06,0,Math.PI*2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     function drawScene() {
       var dim = 1 - 0.72 * clamp((level - 0.25) / 0.75, 0, 1);
       ctx.drawImage(backdrop, 0, 0, backdrop.width, backdrop.height, 0, 0, w, h);
@@ -1749,6 +1795,7 @@
       clipWaterRegion(false);
       drawRain(1);
       drawRain(2);
+      litRain(dim);
       ctx.restore();
       if (level > 0.002) {
         ctx.save();
@@ -1764,19 +1811,7 @@
           var L = lanterns[i];
           var y = surfaceAt(L.x);
           if (y < -20 || y > h + 20) continue;
-          var col = ctx.createLinearGradient(L.x, y, L.x, y + L.size * 12);
-          col.addColorStop(0, 'rgba(226,160,86,' + (0.075 * L.bright * dim * (1 - level * 0.5)).toFixed(3) + ')');
-          col.addColorStop(0.45, 'rgba(206,142,74,' + (0.032 * L.bright * dim * (1 - level * 0.5)).toFixed(3) + ')');
-          col.addColorStop(1, 'rgba(180,120,60,0)');
-          ctx.fillStyle = col;
-          ctx.beginPath();
-          ctx.moveTo(L.x - L.size * 1.1, y + 1);
-          ctx.lineTo(L.x + L.size * 1.1, y + 1);
-          ctx.lineTo(L.x + L.size * 2.6 + Math.sin(animT * 0.7) * 6, y + L.size * 12);
-          ctx.lineTo(L.x - L.size * 2.6 + Math.sin(animT * 0.7 + 1) * 6, y + L.size * 12);
-          ctx.closePath();
-          ctx.fill();
-          drawGlow(glowWarm, L.x, y + L.size * 0.4, L.size * 5.5, L.size * 1.5, 0.06 * L.bright * dim * (1 - level * 0.6), 0);
+          brokenLight(L, y, dim);
         }
       }
       drawDeepEffects();
