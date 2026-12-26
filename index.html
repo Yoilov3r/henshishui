@@ -745,7 +745,7 @@
     var surge = 0, surgeVel = 0;
     var density = 1, avgDt = 16;
     var postLayer = null, glowCool = null, glowWarm = null;
-    var foamSeeds = [], silt = [], riseRate = 0, tearScale = 1;
+    var displacement, velocity, mirror, silt = [], tearScale = 1;
 
     function levelFor(sec) {
       if (sec <= conf.poolAt) return 0;
@@ -824,22 +824,16 @@
       textLayer = renderTextLayer(layout, families, dpr);
       backdrop = buildBackdrop(Math.round(w), Math.round(h), seed + 7, opts.mode);
       lanterns = lanternSet(w, h);
-      var sw = Math.max(1, Math.round(w)), sh = Math.max(1, Math.round(h));
+      var sw = Math.max(1, Math.round(w*dpr)), sh = Math.max(1, Math.round(h*dpr));
       if (scratch.width < sw || scratch.height < sh) {
         scratch = makeCanvas(sw, sh);
       }
-      var n = Math.max(48, Math.ceil(w / profileStep) + 1);
+      var n = Math.max(48, Math.ceil(w / 4) + 1);
       profile = new Float32Array(n);
       if (!noiseTile) noiseTile = buildNoise();
-      // 浪花碎沫：位置、长度、弧高都预生成，运行时只做漂移
-      foamSeeds.length = 0;
-      var fr = makeRand(seed + 331);
-      for (var fi = 0; fi < 54; fi++) {
-        foamSeeds.push({
-          u: fr(), len: 8 + fr() * 42, arc: 0.6 + fr() * 2.6,
-          drift: 0.010 + fr() * 0.026, h: fr() * 2.2
-        });
-      }
+      displacement = new Float32Array(n);
+      velocity = new Float32Array(n);
+      mirror = makeCanvas(w,h);
       // 水下悬浮细屑
       silt.length = 0;
       var sr = makeRand(seed + 517);
@@ -933,7 +927,7 @@
       var step = w / (n - 1);
       profileStep = step;
       var wet = level > 0.002;
-      var amp = wet ? (0.55 + 1.40 * level) * conf.wave : 0;
+      var amp = wet ? (1.2 + 2.6 * level) * conf.wave * clamp(waterY/50,0,1) : 0;
       var wind = windAt(animT, conf);
       var heave = 0;
       if (wet) {
@@ -950,24 +944,27 @@
           for (var b = 0; b < WAVE_BANDS.length; b++) {
             var band = WAVE_BANDS[b];
             var env = 0.66 + 0.34 * Math.sin(animT * band.envW + band.envOff);
-            var speed = 1 + wind * 0.0075 * band.dir;
-            y += Math.sin(x * band.k * band.dir + animT * band.w * speed + band.off) * band.a * env * amp;
+
+            y += Math.sin(x * band.k * band.dir + animT * band.w + wind*.004*band.dir + band.off) * band.a * env * amp;
           }
         }
-        profile[i] = y;
+        profile[i] = level>=1 ? -4 : y + displacement[i];
       }
-      for (var k = 0; k < ripples.length; k++) {
-        var rp = ripples[k];
-        var age = rp.t / rp.life;
-        var radius = Math.max(2, Math.pow(age, 0.55) * rp.maxR);
-        var fade = (1 - age) * (1 - age) * rp.amp;
-        if (fade <= 0.01) continue;
-        var lo = Math.max(0, Math.floor((rp.x - radius * 2.4) / step));
-        var hi = Math.min(n - 1, Math.ceil((rp.x + radius * 2.4) / step));
-        for (var j = lo; j <= hi; j++) {
-          var dx = (j * step - rp.x) / radius;
-          profile[j] += Math.cos(dx * 1.9) * fade * Math.exp(-dx * dx * 1.4) * 2.4;
+    }
+
+    // 一维阻尼波动方程。碰撞注入向下的速度，波峰向左右传播和反射。
+    function propagate(dt) {
+      const steps=Math.max(1,Math.ceil(dt*120)), step=dt/steps;
+      const c2=Math.pow((112+35*conf.wave)/profileStep,2);
+      const n=displacement.length;
+      for(let k=0;k<steps;k++){
+        for(let i=0;i<n;i++){
+          const center=displacement[i];
+          const left=i?displacement[i-1]:center;
+          const right=i<n-1?displacement[i+1]:center;
+          velocity[i]+=step*(c2*(left+right-2*center)-36*center-4.8*velocity[i]);
         }
+        for(let i=0;i<n;i++) displacement[i]+=velocity[i]*step;
       }
     }
 
@@ -982,9 +979,11 @@
 
     function spawnSplash(x, y, strength, impact) {
       var onFloor = level <= 0.002;
-      var lift = onFloor ? 1.75 : 1;
-      var spray = conf.spray;
-      var count = Math.round(((onFloor ? 4 : 2) + 4.5 * strength + rand() * 2) * spray);
+      if (x<0 || x>=w || level>=1) return;
+      if(!onFloor) velocity[Math.round(x/profileStep)] += 42*strength*impact;
+      var lift = onFloor ? .65 : .78;
+      var spray = .65+.15*conf.spray;
+      var count = Math.round((1 + 2.2 * strength + rand()) * spray);
       for (var i = 0; i < count; i++) {
         var ang = (rand() - 0.5) * 2.6;
         var sp = (34 + 150 * strength) * lerp(0.5, 1.25, rand()) * spray;
@@ -1000,18 +999,19 @@
         });
       }
       if (level > 0.02) {
-        ripples.push({ x: x, t: 0, life: 0.5 + rand() * 0.65, maxR: (14 + 46 * strength) * (0.75 + conf.wave * 0.26), amp: (0.5 + strength * 0.8) * conf.wave });
+        ripples.push({ x: x, z:rand()**2, t: 0, life: 0.5 + rand() * 0.65, maxR: (14 + 46 * strength) * (0.75 + conf.wave * 0.26), amp: (0.5 + strength * 0.8) * conf.wave });
         if (ripples.length > 70) ripples.shift();
       }
       crowns.push({
         x: x, y: y, t: 0, life: 0.16 + rand() * 0.12,
-        h: (5 + 15 * strength) * (onFloor ? 1.9 : 1) * (0.85 + conf.spray * 0.35),
+        h: (2 + 6 * strength) * (.4+rand()),
         w: (3 + 4 * rand()) * (onFloor ? 1.3 : 1),
         a: 0.25 + 0.4 * strength
       });
     }
 
     function stepSim(dt) {
+      if(level>0 && level<1) propagate(dt);
       var wind = windAt(animT, conf);
       var i, d;
       for (i = 0; i < drops.length; i++) {
@@ -1061,7 +1061,7 @@
       level = levelFor(t);
       // 水位上升时给水面一点“水势”：弹簧式滞后与回弹 + 升水带来的推出涟漪
       var dLevel = (level - prev) / Math.max(dt, 0.0001);
-      riseRate = riseRate * 0.90 + clamp(dLevel, 0, 0.35) * 0.10;
+
       surgeVel += (dLevel * 150 - surge * 4.6 - surgeVel * 2.6) * dt;
       surge = clamp(surge + surgeVel * dt, -7, 10);
       if (level > prev && level > 0.001 && ripples.length < 34 && rand() < 0.55) {
@@ -1201,281 +1201,166 @@
       return clamp((t - conf.crackAt) / Math.max(0.001, conf.crackFullAt - conf.crackAt), 0, 1);
     }
 
-    function jaggedRect(x0, y0, x1, y1, rnd, amp) {
-      var pts = [];
-      function walk(ax, ay, bx, by) {
-        var dx = bx - ax, dy = by - ay;
-        var len = Math.sqrt(dx * dx + dy * dy);
-        var steps = Math.max(3, Math.round(len / 17));
-        var nx = -dy / len, ny = dx / len;
-        for (var i = 0; i < steps; i++) {
-          var s = i / steps;
-          // 只向外扩张：未松脱的碎片彼此重叠，画面保持完整，裂开后才露出缝
-          var off = (0.12 + rnd() * 0.88) * amp;
-          pts.push([ax + dx * s - nx * off, ay + dy * s - ny * off]);
-        }
-      }
-      walk(x0, y0, x1, y0);
-      walk(x1, y0, x1, y1);
-      walk(x1, y1, x0, y1);
-      walk(x0, y1, x0, y0);
-      return pts;
-    }
-
-    /* 不均匀的裂口位置：同一轴上的分界线带随机偏移，避免出现规则网格 */
-    function splitAxis(total, count, rnd, variance) {
-      var unit = total / count;
-      var edges = [0];
-      for (var i = 1; i < count; i++) {
-        var jitter = (rnd() - 0.5) * unit * variance;
-        var v = clamp((i / count) * total + jitter, edges[i - 1] + unit * 0.40, total - (count - i) * unit * 0.42);
-        edges.push(v);
-      }
-      edges.push(total);
-      return edges;
-    }
-
-    /* 撕口毛边：沿多边形采点，记下向外的短纤 */
-    function makeFringe(poly, rnd) {
-      var hairs = [];
-      var count = poly.length;
-      for (var i = 0; i < count; i++) {
-        var a = poly[i], b = poly[(i + 1) % count];
-        var dx = b[0] - a[0], dy = b[1] - a[1];
-        var len = Math.sqrt(dx * dx + dy * dy) || 1;
-        var n = Math.max(1, Math.round(len / 13));
-        var nx = dy / len, ny = -dx / len;
-        for (var k = 0; k < n; k++) {
-          var s = (k + rnd()) / n;
-          var long = rnd() < 0.12 ? 2.4 : 1;
-          hairs.push({
-            x: a[0] + dx * s,
-            y: a[1] + dy * s,
-            nx: nx * (0.55 + rnd() * 0.9) + (rnd() - 0.5) * 0.5,
-            ny: ny * (0.55 + rnd() * 0.9) + (rnd() - 0.5) * 0.5,
-            len: (1.6 + rnd() * 5.2) * long
-          });
-        }
-      }
-      return hairs;
-    }
-
-    /* 半平面裁剪：保留离 a 更近的一侧，用来切出 Voronoi 碎块 */
-    function clipPoly(poly, ax, ay, bx, by) {
-      var mx = (ax + bx) / 2, my = (ay + by) / 2;
-      var nx = bx - ax, ny = by - ay;
-      var out = [];
-      for (var i = 0; i < poly.length; i++) {
-        var p = poly[i], q = poly[(i + 1) % poly.length];
-        var dp = (p[0] - mx) * nx + (p[1] - my) * ny;
-        var dq = (q[0] - mx) * nx + (q[1] - my) * ny;
-        if (dp <= 0) out.push(p);
-        if ((dp < 0 && dq > 0) || (dp > 0 && dq < 0)) {
-          var tt = dp / (dp - dq);
-          out.push([p[0] + (q[0] - p[0]) * tt, p[1] + (q[1] - p[1]) * tt]);
-        }
-      }
-      return out;
-    }
-
-    /* 把直线边打散成参差不齐的撕口，只向外扩，不咬进碎块本体 */
-    function jagPoly(poly, rnd, amp) {
-      var out = [];
-      for (var i = 0; i < poly.length; i++) {
-        var a = poly[i], b = poly[(i + 1) % poly.length];
-        var dx = b[0] - a[0], dy = b[1] - a[1];
-        var len = Math.sqrt(dx * dx + dy * dy) || 1;
-        var steps = Math.max(1, Math.round(len / 15));
-        var nx = dy / len, ny = -dx / len;
-        for (var k = 0; k < steps; k++) {
-          var s = k / steps;
-          var off = (0.15 + rnd() * 0.85) * amp;
-          out.push([a[0] + dx * s + nx * off, a[1] + dy * s + ny * off]);
-        }
-      }
-      return out;
-    }
-
+    // 两侧共用同一条撕口。每条分支从父裂缝实际经过的点开始。
     function buildFragments() {
-      var rnd = makeRand(seed + 909);
-      var cols = clamp(Math.round(w / 230), 4, 8);
-      var rows = clamp(Math.round(h / 230), 3, 6);
-      var xs = splitAxis(w, cols, rnd, 1.7);
-      var ys = splitAxis(h, rows, rnd, 1.7);
-      var seeds = [];
-      for (var r = 0; r < rows; r++) {
-        for (var c = 0; c < cols; c++) {
-          seeds.push({
-            x: lerp(xs[c], xs[c + 1], 0.25 + rnd() * 0.5),
-            y: lerp(ys[r], ys[r + 1], 0.25 + rnd() * 0.5)
-          });
+      const random = makeRand(seed+909), pieces = [], seams = [];
+      const origin = [w*.43,h*.54];
+      const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+      function rough(a,b,points) {
+        const len = distance(a,b);
+        if (len < 3) { points.push(b); return; }
+        const d = (random()-.5)*(len>45 ? .22 : .43);
+        const mid = [(a[0]+b[0])/2+(a[1]-b[1])*d,(a[1]+b[1])/2+(b[0]-a[0])*d];
+        rough(a,mid,points);
+        rough(mid,b,points);
+      }
+      function split(poly, anchor, delay, depth) {
+        const xs = poly.map(v=>v[0]), ys = poly.map(v=>v[1]);
+        const x = Math.min(...xs), y = Math.min(...ys);
+        const width = Math.max(...xs)-x, height = Math.max(...ys)-y;
+        const cx=x+width/2, cy=y+height/2;
+        if (depth>=6 || (depth>=3 && (width*height<w*h*.047 || random()<.16))) {
+          pieces.push({poly,x,y,width,height,cx,cy,delay:delay+.025+random()*.09,
+            phase:random()*TAU, spin:random()-.5, speed:.7+random()*.65});
+          return;
+        }
+        const start = poly.indexOf(anchor);
+        const ring = poly.slice(start).concat(poly.slice(0,start));
+        // 选取穿过内部、朝向对边的弦，避免沿原裂缝折返。
+        let best=-Infinity, end=0;
+        for(let i=1;i<ring.length-1;i++){
+          const b=ring[i], mid=[(anchor[0]+b[0])/2,(anchor[1]+b[1])/2];
+          const score=distance(anchor,b)*(.55+random()*.15)-Math.hypot(mid[0]-cx,mid[1]-cy)*1.8;
+          if(score>best){best=score;end=i;}
+        }
+        const path=[anchor];
+        rough(anchor,ring[end],path);
+        const duration=.04+.19*distance(anchor,ring[end])/Math.hypot(w,h);
+        seams.push({path,delay,duration});
+        const left=ring.slice(0,end+1).concat(path.slice(1,-1).reverse());
+        const right=path.concat(ring.slice(end+1));
+        for(const side of [left,right]){
+          const u=.28+.46*random();
+          const k=Math.floor((path.length-1)*u);
+          split(side,path[k],delay+duration*u+.035+random()*.065,depth+1);
         }
       }
-      // 裂口起点：撕裂从这里一点点蔓延开
-      var originX = w * (0.30 + rnd() * 0.40);
-      var originY = h * (0.52 + rnd() * 0.36);
-      var far = Math.sqrt(w * w + h * h);
-      var list = [];
-      for (var i = 0; i < seeds.length; i++) {
-        var cell = [[0, 0], [w, 0], [w, h], [0, h]];
-        for (var j = 0; j < seeds.length && cell.length >= 3; j++) {
-          if (j === i) continue;
-          cell = clipPoly(cell, seeds[i].x, seeds[i].y, seeds[j].x, seeds[j].y);
-        }
-        if (cell.length < 3) continue;
-        var poly = jagPoly(cell, rnd, 9 + rnd() * 9);
-        var x0 = w, y0 = h, x1 = 0, y1 = 0, sx = 0, sy = 0;
-        for (var k = 0; k < poly.length; k++) {
-          x0 = Math.min(x0, poly[k][0]); y0 = Math.min(y0, poly[k][1]);
-          x1 = Math.max(x1, poly[k][0]); y1 = Math.max(y1, poly[k][1]);
-          sx += poly[k][0]; sy += poly[k][1];
-        }
-        var cx = sx / poly.length, cy = sy / poly.length;
-        var ox = (cx - w / 2) / (w / 2), oy = (cy - h / 2) / (h / 2);
-        list.push({
-          poly: poly,
-          cx: cx, cy: cy,
-          bx0: x0, by0: y0, bx1: x1, by1: y1,
-          vx: ox * (30 + rnd() * 52) + (rnd() - 0.5) * 34,
-          vy: oy * (20 + rnd() * 38) + 18 + rnd() * 34,
-          rot: (rnd() - 0.5) * 0.9,
-          tilt: (rnd() - 0.5) * 0.10,
-          tone: 0.80 + rnd() * 0.40,
-          alpha: 0.72 + rnd() * 0.28,
-          fringe: makeFringe(poly, rnd),
-          delay: clamp(
-            Math.sqrt((cx - originX) * (cx - originX) + (cy - originY) * (cy - originY)) / far * 1.26
-            + (rnd() - 0.5) * 0.13, 0, 0.68)
-        });
+      // 从纸心向四边拉开，外框采样点供后续分支落脚。
+      const frame=[];
+      for(const [a,b] of [[[0,0],[w,0]],[[w,0],[w,h]],[[w,h],[0,h]],[[0,h],[0,0]]]){
+        for(let i=0;i<32;i++) frame.push([lerp(a[0],b[0],i/32),lerp(a[1],b[1],i/32)]);
       }
-      return list;
+      const tips=[9,43,57,79,111];
+      const rays=tips.map((i,k)=>{
+        const path=[origin];
+        rough(origin,frame[i],path);
+        const seam={path,delay:k*.019,duration:.18+random()*.07};
+        seams.push(seam);
+        return seam;
+      });
+      for(let i=0;i<tips.length;i++){
+        const next=(i+1)%tips.length, ray=rays[i];
+        const outer=frame.concat(frame).slice(tips[i]+1,tips[next]+(next?0:128));
+        const poly=ray.path.concat(outer,rays[next].path.slice(1).reverse());
+        const k=Math.floor(ray.path.length*(.33+random()*.38));
+        split(poly,ray.path[k],ray.delay+ray.duration*k/ray.path.length+.025,2);
+      }
+      return {pieces,seams};
+    }
+
+    function trace(points,n=points.length) {
+      ctx.beginPath();
+      ctx.moveTo(...points[0]);
+      for(let i=1;i<n;i++) ctx.lineTo(...points[i]);
     }
 
     function compositeTorn(p) {
-      var voidGrad = ctx.createLinearGradient(0, 0, 0, h);
-      voidGrad.addColorStop(0, '#010406');
-      voidGrad.addColorStop(0.62, '#02090d');
-      voidGrad.addColorStop(1, '#04141a');
-      ctx.fillStyle = voidGrad;
-      ctx.fillRect(0, 0, w, h);
-      drawGlow(glowCool, w * 0.5, h * 0.46, w * 0.6, h * 0.52, 0.035 + 0.05 * (1 - p), 0);
-      var src = tearCanvas;
-      for (var i = 0; i < fragments.length; i++) {
-        var f = fragments[i];
-        // 每块碎片有自己的开工时刻：先出细纹，再松脱、漂开
-        var local = clamp((p - f.delay) / (1 - f.delay), 0, 1);
-        var ease = local * local * (3 - 2 * local);
-        var drift = Math.pow(local, 0.78) * (1 + 1.5 * local);
-        var shrink = 1 - 0.07 * local;
-        var a = f.alpha * (1 - 0.5 * Math.pow(local, 0.8)) + 0.05 * local;
-        if (a <= 0.02) continue;
-        var poly = f.poly;
-        // 离开画面之后才有投影：碎片之间有前后层次
-        if (drift > 0.02) {
-          ctx.save();
-          ctx.globalAlpha = Math.min(0.5, drift * 0.45) * a;
-          ctx.translate(f.cx + f.vx * drift * 1.10, f.cy + f.vy * drift * 1.10 + 6 * drift);
-          ctx.rotate(f.rot * drift * 0.55);
-          ctx.scale(shrink, shrink);
-          ctx.translate(-f.cx, -f.cy);
-          ctx.beginPath();
-          ctx.moveTo(poly[0][0], poly[0][1]);
-          for (var sj = 1; sj < poly.length; sj++) ctx.lineTo(poly[sj][0], poly[sj][1]);
-          ctx.closePath();
-          ctx.fillStyle = '#000';
-          ctx.fill();
-          ctx.restore();
-        }
+      const {pieces,seams}=fragments;
+      const src=tearCanvas;
+      ctx.fillStyle='#010609';
+      ctx.fillRect(0,0,w,h);
+      drawGlow(glowCool,w*.43,h*.54,w*.7,h*.65,.13,0);
+      // 未松脱区域保持连续，避免预先露出所有裁片的抗锯齿边缘。
+      ctx.save();
+      ctx.drawImage(src,0,0,w,h);
+      ctx.restore();
+      ctx.lineJoin='round';
+      for(const seam of seams){
+        const u=clamp((p-seam.delay)/seam.duration,0,1);
+        if(!u) continue;
+        const n=Math.floor(u*(seam.path.length-1))+1;
+        trace(seam.path,n);
+        ctx.strokeStyle='rgba(2,5,8,.92)';
+        ctx.lineWidth=.65+Math.min(3,(p-seam.delay)*14);
+        ctx.stroke();
         ctx.save();
-        ctx.globalAlpha = Math.min(1, a);
-        ctx.translate(f.cx + f.vx * drift, f.cy + f.vy * drift);
-        ctx.rotate(f.rot * drift * 0.55 + f.tilt * local);
-        // 微微压扁 + 拉伸：纸帛离开平面后的那点透视
-        ctx.scale(shrink * (1 + 0.012 * local), shrink * (1 - 0.030 * local));
-        ctx.translate(-f.cx, -f.cy);
-        ctx.beginPath();
-        ctx.moveTo(poly[0][0], poly[0][1]);
-        for (var j = 1; j < poly.length; j++) ctx.lineTo(poly[j][0], poly[j][1]);
+        ctx.translate(0,-ctx.lineWidth*.55);
+        trace(seam.path,n);
+        ctx.strokeStyle='rgba(209,202,166,'+(.52*(1-u*.6)*(1-p))+')';
+        ctx.lineWidth=.8;
+        ctx.stroke();
+        ctx.restore();
+      }
+      const loose=[];
+      for(const f of pieces){
+        const age=p-f.delay;
+        if(age<=0) continue;
+        trace(f.poly);
         ctx.closePath();
+        ctx.fillStyle='#010509';
+        ctx.fill();
+        loose.push(f);
+      }
+      for(const f of loose){
+        const u=clamp((p-f.delay)/(1-f.delay),0,1);
+        const lift=u*u*(3-2*u), phase=f.phase+animT*.68;
+        const drift=lift*f.speed;
+        const dx=(f.cx-w*.43)*drift*.43+Math.sin(phase*.41)*drift*w*.1;
+        const dy=(f.cy-h*.54)*drift*.34+drift*h*(.15+f.spin*.43);
+        const tilt=lift*(.75+f.spin*.62+Math.sin(phase)*.24);
+        ctx.save();
+        ctx.translate(f.cx+dx,f.cy+dy);
+        ctx.rotate(f.spin*lift*3+.12*lift*Math.sin(phase));
+        ctx.transform(1-.17*lift,.17*lift*Math.sin(phase),.24*Math.sin(tilt),Math.cos(tilt),0,0);
+        ctx.translate(-f.cx,-f.cy);
+        trace(f.poly);
+        ctx.closePath();
+        ctx.save();
         ctx.clip();
-        // 只拷贝碎片包围盒内的像素：整屏拷贝在低端设备上撑不住
-        var bw = f.bx1 - f.bx0 + 4, bh = f.by1 - f.by0 + 4;
-        var kk = src.width / w;
-        ctx.drawImage(src, (f.bx0 - 2) * kk, (f.by0 - 2) * kk, bw * kk, bh * kk,
-          f.bx0 - 2, f.by0 - 2, bw, bh);
-        if (ease > 0.005) {
-          // 帛面：上亮下暗的体积感、每块略不同的旧色、极细的纤维颗粒
-          var tn = f.tone;
-          var tg = ctx.createLinearGradient(0, f.cy - 90, 0, f.cy + 90);
-          tg.addColorStop(0, 'rgba(' + Math.round(64 * tn) + ',' + Math.round(50 * tn) + ',' + Math.round(34 * tn) + ',' + (0.26 * ease).toFixed(3) + ')');
-          tg.addColorStop(0.55, 'rgba(' + Math.round(32 * tn) + ',' + Math.round(27 * tn) + ',' + Math.round(21 * tn) + ',' + (0.30 * ease).toFixed(3) + ')');
-          tg.addColorStop(1, 'rgba(6,8,9,' + (0.52 * ease).toFixed(3) + ')');
-          ctx.fillStyle = tg;
-          ctx.fillRect(f.bx0 - 60, f.by0 - 60, f.bx1 - f.bx0 + 120, f.by1 - f.by0 + 120);
-          // 断口内侧的阴影：让撕开的边有厚度
-          ctx.strokeStyle = 'rgba(0,3,4,' + (0.46 * ease).toFixed(3) + ')';
-          ctx.lineWidth = 9;
-          ctx.lineJoin = 'round';
-          ctx.stroke();
-          // 光从左上来：迎光的断口起一道薄薄的卷边高光
-          ctx.beginPath();
-          for (var ei = 0; ei < poly.length; ei++) {
-            var pA = poly[ei], pB = poly[(ei + 1) % poly.length];
-            var edx = pB[0] - pA[0], edy = pB[1] - pA[1];
-            var el = Math.sqrt(edx * edx + edy * edy) || 1;
-            var nx2 = edy / el, ny2 = -edx / el;
-            if (nx2 * -0.60 + ny2 * -0.80 > 0.12) {
-              ctx.moveTo(pA[0], pA[1]);
-              ctx.lineTo(pB[0], pB[1]);
-            }
-          }
-          ctx.strokeStyle = 'rgba(255,242,212,' + (0.26 * ease).toFixed(3) + ')';
-          ctx.lineWidth = 5;
-          ctx.stroke();
-          // 断口的帛纤维亮边
-          ctx.strokeStyle = 'rgba(238,226,198,' + (0.34 * ease * f.alpha).toFixed(3) + ')';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-          ctx.strokeStyle = 'rgba(255,244,214,' + (0.15 * ease * f.alpha).toFixed(3) + ')';
-          ctx.lineWidth = 0.6;
-          ctx.stroke();
-          if (f.fringe && ease > 0.02) {
-            ctx.beginPath();
-            var fl = clamp(ease * 1.3, 0, 1);
-            for (var hi = 0; hi < f.fringe.length; hi++) {
-              var hr = f.fringe[hi];
-              ctx.moveTo(hr.x, hr.y);
-              ctx.lineTo(hr.x + hr.nx * hr.len * fl, hr.y + hr.ny * hr.len * fl);
-            }
-            ctx.strokeStyle = 'rgba(226,208,176,' + (0.32 * ease).toFixed(3) + ')';
-            ctx.lineWidth = 0.9;
-            ctx.stroke();
-          }
+        // 沿纤维方向弯折，逐带采样正面，卷起处出现窄高光和背光阴影。
+        const bands=1+Math.ceil(lift*12);
+        const bend=Math.min(f.width,f.height)*.085*lift;
+        for(let k=0;k<bands;k++){
+          const v=k/bands, bh=f.height/bands, y=f.y+v*f.height;
+          const offset=bend*Math.sin(v*5+phase);
+          ctx.drawImage(src,(f.x-offset)*tearScale,y*tearScale,f.width*tearScale,(bh+1)*tearScale,
+            f.x,y,f.width,bh+1);
         }
-        // 尚未松开的碎片：沿撕口慢慢长出一道暗裂纹
-        var reveal = clamp((p - f.delay * 0.60) / 0.085, 0, 1);
-        if (reveal > 0.01) {
-          var poly2 = f.poly;
-          var upto = Math.max(2, Math.round(poly2.length * reveal));
-          var crackA = 0.62 * reveal * (1 - 0.88 * ease);
-          if (crackA > 0.01) {
-            ctx.beginPath();
-            ctx.moveTo(poly2[0][0], poly2[0][1]);
-            for (var q = 1; q < upto; q++) ctx.lineTo(poly2[q][0], poly2[q][1]);
-            ctx.strokeStyle = 'rgba(3,7,9,' + crackA.toFixed(3) + ')';
-            ctx.lineWidth = 2.4;
-            ctx.lineJoin = 'round';
-            ctx.stroke();
-            ctx.strokeStyle = 'rgba(206,214,204,' + (crackA * 0.28).toFixed(3) + ')';
-            ctx.lineWidth = 0.9;
-            ctx.stroke();
-          }
+        const fold=ctx.createLinearGradient(f.x,f.y,f.x+f.width*.25,f.y+f.height);
+        const ridge=.5+.32*Math.sin(phase);
+        fold.addColorStop(0,'#030910');
+        fold.addColorStop(ridge-.14,'#111d24');
+        fold.addColorStop(ridge,'#849491');
+        fold.addColorStop(ridge+.13,'#162a30');
+        fold.addColorStop(1,'#020609');
+        ctx.globalAlpha=.28*lift;
+        ctx.fillStyle=fold;
+        ctx.fillRect(f.x,f.y,f.width,f.height);
+        ctx.restore();
+        ctx.strokeStyle='rgba(218,207,167,'+(.13+.19*Math.sin(tilt))+')';
+        ctx.lineWidth=.9;
+        ctx.stroke();
+        ctx.beginPath();
+        for(let j=3;j<f.poly.length;j+=5){
+          const [x,y]=f.poly[j];
+          ctx.moveTo(x,y);
+          ctx.lineTo(x+Math.sin(j*35)*2,y+Math.cos(j*13)*4);
         }
+        ctx.lineWidth=.48;
+        ctx.stroke();
         ctx.restore();
       }
     }
-
-    /* --------------------------------------------------------------- 绘制 */
 
     function waterPath() {
       var n = profile.length;
@@ -1487,43 +1372,34 @@
       }
     }
 
-    function drawShoreline() {
-      var y = waterY;
-      var g = ctx.createLinearGradient(0, y - 46, 0, y + 2);
-      g.addColorStop(0, 'rgba(160,205,206,0)');
-      g.addColorStop(0.7, 'rgba(150,196,198,0.05)');
-      g.addColorStop(1, 'rgba(196,228,226,0.15)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, Math.max(0, y - 46), w, Math.min(h, 48));
-      if (level > 0.002) {
-        // 水面线上方的一层湿膜，随波起伏
-        var wn = profile.length;
-        ctx.beginPath();
-        ctx.moveTo(-3, profile[0] - 9);
-        for (var wi = 1; wi < wn; wi++) ctx.lineTo(wi * profileStep, profile[wi] - 9);
-        for (var wj = wn - 1; wj >= 0; wj--) ctx.lineTo(wj * profileStep, profile[wj]);
-        ctx.closePath();
-        var wetG = ctx.createLinearGradient(0, y - 18, 0, y + 4);
-        wetG.addColorStop(0, 'rgba(178,214,214,0)');
-        wetG.addColorStop(1, 'rgba(190,226,226,' + (0.09 + 0.10 * Math.min(1, level * 4)).toFixed(3) + ')');
-        ctx.fillStyle = wetG;
-        ctx.fill();
-        // 水线沿着波形走：湿痕压暗，上方留一道很薄的反光
-        waterPath();
-        ctx.strokeStyle = 'rgba(3,10,12,' + (0.26 + 0.18 * Math.min(1, level * 3)).toFixed(3) + ')';
-        ctx.lineWidth = 2.4;
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(206,236,234,0.10)';
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
-      } else {
-        ctx.beginPath();
-        ctx.moveTo(0, y - 0.5);
-        ctx.lineTo(w, y - 0.5);
-        ctx.strokeStyle = 'rgba(206,236,234,0.24)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
+    // 从上方实景取样。视线越贴近水面，反射越强，远处的波纹越密。
+    function reflectScene() {
+      if(level<=.002 || waterY<2) return;
+      const edge=clamp(waterY/60,0,1);
+      const depth=Math.min(h-waterY,h*.38);
+      const sc=mirror.getContext('2d');
+      const bottom=Math.min(h,waterY+36);
+      sc.drawImage(ctx.canvas,0,0,ctx.canvas.width,ctx.canvas.height*bottom/h,0,0,w,bottom);
+      ctx.save();
+      clipWaterRegion(true);
+      const quality=clamp(20/avgDt,.54,1);
+      const width=Math.max(16,Math.ceil(w/(40*quality)));
+      for(let x=0;x<w;x+=width){
+        const surface=surfaceAt(x+width*.5);
+        const slope=(surfaceAt(x+width)-surfaceAt(x))/width;
+        for(let d=-7;d<depth;){
+          const u=Math.max(0,d/depth), dh=(1.8+u*7)/quality;
+          const v=Math.sqrt(u)*32;
+          const a=Math.sin(x*.023+v*2.1+animT*3.7)+Math.sin(x*.009-v*4.5+animT*2.3);
+          const b=Math.sin(x*.042+v*3.1-animT*4.1);
+          const sy=surface-Math.max(0,d)*(1.25+u*1.2)-(a+b)*(.5+u*14)*conf.wave;
+          const shift=(a*3+b*4+slope*38)*(.3+u*1.8);
+          ctx.globalAlpha=edge*(.54-.12*b)*(1-u)**2;
+          if(sy>0) ctx.drawImage(mirror,x+shift,sy,width,dh*1.6,x,surface+d,width+.3,dh+.4);
+          d+=dh;
+        }
       }
+      ctx.restore();
     }
 
     function drawWaterBody() {
@@ -1546,31 +1422,6 @@
           var al = (0.10 - b * 0.018) * (0.5 + level * 0.5);
           drawGlow(glowCool, bx, by, w * 0.46, depth * 0.52, al, 0);
         }
-        // 水下波纹光带
-        var lines = 7;
-        for (var li = 0; li < lines; li++) {
-          var ly = waterY + depth * (0.16 + 0.13 * li);
-          if (ly > h + 20) break;
-          var la = (0.092 - li * 0.009) * (0.45 + level * 0.55);
-          if (la <= 0.004) continue;
-          ctx.beginPath();
-          var step = Math.max(14, w / 60);
-          for (var lx = -20; lx <= w + 20; lx += step) {
-            var wob = Math.sin(lx * 0.011 + animT * 0.7 + li * 1.3) * 5
-              + Math.sin(lx * 0.028 - animT * 0.45 + li * 0.6) * 2.6;
-            if (lx <= -20) ctx.moveTo(lx, ly + wob);
-            else ctx.lineTo(lx, ly + wob);
-          }
-          ctx.strokeStyle = 'rgba(176,222,220,' + la.toFixed(3) + ')';
-          ctx.lineWidth = 1.4 + li * 0.25;
-          ctx.stroke();
-        }
-        // 斜射下来的水下光柱
-        for (var shi = 0; shi < 2; shi++) {
-          var sx = w * (0.22 + 0.42 * shi) + Math.sin(animT * 0.05 + shi * 1.7) * w * 0.045;
-          drawGlow(glowCool, sx, waterY + depth * 0.55, w * 0.085, depth * 0.42,
-            0.05 * (0.4 + level * 0.6), 0.10 + shi * 0.05);
-        }
         // 悬浮细屑
         ctx.beginPath();
         for (var pi = 0; pi < silt.length; pi++) {
@@ -1588,109 +1439,62 @@
     }
 
     function drawRipples() {
-      if (level <= 0.002) return;
-      var mist = ctx.createLinearGradient(0, waterY - 68, 0, waterY + 4);
-      mist.addColorStop(0, 'rgba(168,206,208,0)');
-      mist.addColorStop(0.65, 'rgba(168,206,208,' + (0.03 + 0.02 * Math.min(1, level * 5)).toFixed(3) + ')');
-      mist.addColorStop(1, 'rgba(196,226,226,' + (0.07 + 0.03 * Math.min(1, level * 5)).toFixed(3) + ')');
-      ctx.fillStyle = mist;
-      ctx.fillRect(0, Math.max(0, waterY - 68), w, 72);
-      for (var i = 0; i < ripples.length; i++) {
-        var rp = ripples[i];
-        var age = rp.t / rp.life;
-        var r = Math.pow(age, 0.55) * rp.maxR;
-        var a = (1 - age) * (1 - age) * 0.24 * clamp(rp.amp, 0.4, 1.5);
-        if (a <= 0.006 || r < 1) continue;
-        ctx.beginPath();
-        ctx.ellipse(rp.x, surfaceAt(rp.x) + 1.2, r, r * 0.20, 0, 0, TAU);
-        ctx.strokeStyle = 'rgba(196,232,230,' + a.toFixed(3) + ')';
-        ctx.lineWidth = 1.1;
-        ctx.stroke();
+      if(level<=.002 || waterY<3) return;
+      ctx.save();
+      clipWaterRegion(true);
+      for(const rp of ripples){
+        const u=rp.t/rp.life, z=rp.z||0;
+        const r=Math.sqrt(u)*rp.maxR*(.26+.67*z);
+        const y=surfaceAt(rp.x)+z*Math.min(110,(h-waterY)*.88);
+        if(r<1) continue;
+        ctx.globalAlpha=(1-u)**2*.42;
+        for(let k=0;k<2;k++){
+          ctx.beginPath();
+          ctx.ellipse(rp.x,y+k,r,r*(.055+.13*z),0,.12,Math.PI-.12);
+          ctx.strokeStyle=k?'#b7dddf':'#031621';
+          ctx.lineWidth=.75;
+          ctx.stroke();
+        }
       }
+      ctx.restore();
     }
 
     function drawCrest() {
-      // 水面涨到视口顶端后不再描浪花线：贴着屏幕边缘的白线看着像噪点
-      var edge = clamp(waterY / 22, 0, 1);
-      if (edge <= 0.02) return;
-      var energy = clamp((0.25 + 0.75 * level) * (0.5 + 0.5 * conf.wave) + Math.min(0.55, riseRate * 1.8), 0, 1.6);
-      // 浪面下的暗带：让水面有体积
-      ctx.beginPath();
-      for (var i = 0; i < profile.length; i++) {
-        var lx = i * profileStep;
-        var ly = profile[i] + 7 + 3.5 * Math.sin(lx * 0.021 + animT * 0.8);
-        if (i === 0) ctx.moveTo(lx, ly);
-        else ctx.lineTo(lx, ly);
-      }
-      ctx.strokeStyle = 'rgba(4,16,20,' + (0.10 + 0.12 * energy).toFixed(3) + ')';
-      ctx.lineWidth = 6.5;
-      ctx.lineJoin = 'round';
-      ctx.stroke();
-
+      if(waterY<2) return;
+      ctx.save();
+      ctx.globalAlpha=clamp(waterY/40,0,1);
       waterPath();
-      ctx.strokeStyle = 'rgba(206,238,236,' + ((0.16 + 0.30 * Math.min(1, level * 6)) * edge).toFixed(3) + ')';
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth=3;
+      ctx.strokeStyle='#031a2480';
       ctx.stroke();
-
-      // 浪花碎沫：被风推着沿水面漂的短弧
-      ctx.beginPath();
-      var foamN = 0;
-      for (var fi = 0; fi < foamSeeds.length; fi++) {
-        var fm = foamSeeds[fi];
-        var fu = (fm.u + animT * fm.drift * (0.7 + level * 0.9)) % 1.12;
-        var fx = fu * w * 1.12 - w * 0.06;
-        if (fx < -40 || fx > w + 40) continue;
-        var fy = surfaceAt(fx) - 0.6 - fm.h;
-        var fl = fm.len * (0.55 + 0.7 * energy);
-        ctx.moveTo(fx, fy);
-        ctx.quadraticCurveTo(fx + fl * 0.45, fy - fm.arc, fx + fl, fy + 0.8);
-        foamN++;
-      }
-      if (foamN) {
-        ctx.strokeStyle = 'rgba(233,248,246,' + ((0.06 + 0.14 * energy) * edge).toFixed(3) + ')';
-        ctx.lineWidth = 1.0;
-        ctx.lineCap = 'round';
+      for(let i=1;i<profile.length;i++){
+        const x=i*profileStep, slope=(profile[i]-profile[i-1])/profileStep;
+        const light=Math.max(0,.22+slope*1.45+.22*Math.sin(x*.07+animT*3));
+        ctx.strokeStyle='rgba(195,232,225,'+Math.min(.95,light)+')';
+        ctx.lineWidth=.6+Math.min(1.2,light);
+        ctx.beginPath();
+        ctx.moveTo(x-profileStep,profile[i-1]);
+        ctx.lineTo(x,profile[i]);
         ctx.stroke();
       }
-
-      // 陡面上的反光：波越陡越亮，像风吹过浪尖
-      ctx.beginPath();
-      var marks = 0;
-      for (var j = 1; j < profile.length - 1; j++) {
-        var slope = Math.abs(profile[j + 1] - profile[j - 1]) / (2 * profileStep);
-        var need = 0.085 + 0.06 / Math.max(0.35, energy);
-        if (slope > need) {
-          ctx.moveTo((j - 1) * profileStep, profile[j - 1]);
-          ctx.lineTo((j + 1) * profileStep, profile[j + 1]);
-          marks++;
-        }
-      }
-      if (marks) {
-        ctx.strokeStyle = 'rgba(238,250,248,' + ((0.14 + 0.22 * energy) * edge).toFixed(3) + ')';
-        ctx.lineWidth = 1.7;
-        ctx.lineCap = 'round';
-        ctx.stroke();
-      }
+      ctx.restore();
     }
 
     function drawCrowns() {
-      var edge = clamp(waterY / 22, 0, 1);
-      if (edge <= 0.02) return;
-      for (var i = 0; i < crowns.length; i++) {
-        var c = crowns[i];
-        var k = 1 - c.t / c.life;
-        var a = c.a * k * (level > 0.002 ? 0.85 : 0.6) * edge;
-        if (a <= 0.01) continue;
+      if(waterY<3) return;
+      ctx.save();
+      ctx.lineWidth=.7;
+      ctx.strokeStyle='#c1e2df';
+      for(const c of crowns){
+        const u=c.t/c.life, r=c.w*(.4+u), y=surfaceAt(c.x);
+        const height=c.h*Math.sin(Math.PI*Math.sqrt(u));
+        ctx.globalAlpha=c.a*(1-u);
         ctx.beginPath();
-        for (var s = -1; s <= 1; s++) {
-          ctx.moveTo(c.x + s * c.w * 0.5, c.y);
-          ctx.lineTo(c.x + s * c.w * 1.5, c.y - c.h * (1 - Math.abs(s) * 0.32) * (0.6 + 0.4 * k));
-        }
-        ctx.strokeStyle = 'rgba(214,242,240,' + a.toFixed(3) + ')';
-        ctx.lineWidth = 1;
-        ctx.lineCap = 'round';
+        ctx.moveTo(c.x-r,y-height*.72);
+        ctx.bezierCurveTo(c.x-r*.36,y+1,c.x+r*.5,y+1,c.x+r,y-height);
         ctx.stroke();
       }
+      ctx.restore();
     }
 
     function drawSplashes() {
@@ -1714,7 +1518,7 @@
         for (var j = 0; j < list.length; j++) {
           var q = list[j];
           ctx.moveTo(q.x, q.y);
-          ctx.lineTo(q.x - (q.x - q.px) * 2.2, q.y - (q.y - q.py) * 2.2);
+          ctx.lineTo(q.x - (q.x - q.px) * .36, q.y - (q.y - q.py) * .36);
         }
         ctx.strokeStyle = styles[b][0];
         ctx.lineWidth = styles[b][1];
@@ -1738,27 +1542,6 @@
       }
       if (!count) return;
       ctx.strokeStyle = 'rgba(196,224,228,' + Math.min(0.9, L.alpha * conf.rainAlpha).toFixed(3) + ')';
-      ctx.lineWidth = L.width;
-      ctx.lineCap = 'butt';
-      ctx.stroke();
-    }
-
-    function drawRainBelow(layerIdx, alphaScale) {
-      var wind = windAt(animT, conf);
-      var L = RAIN_LAYERS[layerIdx];
-      var count = 0;
-      ctx.beginPath();
-      for (var i = 0; i < drops.length; i++) {
-        var d = drops[i];
-        if (d.layer !== layerIdx) continue;
-        if (d.y < surfaceAt(d.x)) continue;
-        var ux = (wind * L.wind + d.jitter) / d.speed;
-        ctx.moveTo(d.x, d.y);
-        ctx.lineTo(d.x - ux * d.len, d.y - d.len);
-        count++;
-      }
-      if (!count) return;
-      ctx.strokeStyle = 'rgba(150,206,208,' + Math.min(0.9, L.alpha * alphaScale * conf.rainAlpha).toFixed(3) + ')';
       ctx.lineWidth = L.width;
       ctx.lineCap = 'butt';
       ctx.stroke();
@@ -1820,8 +1603,8 @@
       sc.closePath();
       sc.clip();
       sc.drawImage(tl, 0, 0, tl.width, tl.height, ox, oy, textLayer.w, textLayer.h);
-      var fadeSpan = Math.max(260, h * 0.62);
-      var sink = 1 - 0.46 * level;
+      var fadeSpan = Math.max(260, h * (conf.lightning ? 1 : .62));
+      var sink = 1 - (conf.lightning ? .12 : .46) * level;
       var fade = sc.createLinearGradient(0, waterY, 0, Math.min(h + 40, waterY + fadeSpan));
       fade.addColorStop(0, 'rgba(255,255,255,' + (0.54 * sink).toFixed(3) + ')');
       fade.addColorStop(0.12, 'rgba(255,255,255,' + (0.34 * sink).toFixed(3) + ')');
@@ -1941,7 +1724,7 @@
       drawRain(0);
       ctx.restore();
       drawTextLayer();
-      drawShoreline();
+      reflectScene();
       drawWaterBody();
       drawRipples();
       if (level > 0.002) drawCrest();
@@ -1951,13 +1734,6 @@
       drawRain(2);
       litRain(dim);
       ctx.restore();
-      if (level > 0.002) {
-        ctx.save();
-        clipWaterRegion(true);
-        drawRainBelow(1, 0.20);
-        drawRainBelow(2, 0.28);
-        ctx.restore();
-      }
       drawCrowns();
       drawSplashes();
       if (level > 0.01) {
