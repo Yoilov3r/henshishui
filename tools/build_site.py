@@ -1,13 +1,11 @@
 """把字体与脚本内联进模板，产出自包含的单文件网页。"""
 import base64
-import shutil
 import sys
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SITE = ROOT / "site"
-OUT_DIRS = [ROOT / "repo", ROOT.parent / "outputs" / "henshishui"]
+SRC = ROOT / "src"
 
 # 两个版本共用一套引擎与模板
 VARIANTS = [
@@ -29,12 +27,12 @@ VARIANTS = [
 
 
 def main() -> int:
-    template = (SITE / "src" / "page.html").read_text(encoding="utf-8")
-    poems_js = (SITE / "src" / "poems.js").read_text(encoding="utf-8")
-    scene_js = (SITE / "src" / "scene.js").read_text(encoding="utf-8")
-    audio_js = (SITE / "src" / "audio.js").read_text(encoding="utf-8")
-    poem_font = base64.b64encode((ROOT / "build" / "poem.woff2").read_bytes()).decode("ascii")
-    title_font = base64.b64encode((ROOT / "build" / "title.woff2").read_bytes()).decode("ascii")
+    template = (SRC / "page.html").read_text(encoding="utf-8")
+    poems_js = (SRC / "poems.js").read_text(encoding="utf-8")
+    scene_js = (SRC / "scene.js").read_text(encoding="utf-8")
+    audio_js = (SRC / "audio.js").read_text(encoding="utf-8")
+    poem_font = base64.b64encode((SRC / "fonts" / "poem.woff2").read_bytes()).decode("ascii")
+    title_font = base64.b64encode((SRC / "fonts" / "title.woff2").read_bytes()).decode("ascii")
 
     def render(variant: dict) -> str:
         html = template
@@ -53,23 +51,15 @@ def main() -> int:
             assert token not in html, f"unreplaced placeholder: {token}"
         return html
 
-    for out_dir in OUT_DIRS:
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for variant in VARIANTS:
-            target = out_dir / variant["file"]
-            target.write_text(render(variant), encoding="utf-8")
-            print(f"{target}: {target.stat().st_size / 1024:.1f} KB")
-
-    # 仓库里同时保留可读源码，便于二次修改
-    repo = ROOT / "repo"
-    (repo / "src").mkdir(parents=True, exist_ok=True)
-    (repo / "tools").mkdir(parents=True, exist_ok=True)
-    (repo / "src" / "fonts").mkdir(parents=True, exist_ok=True)
-    for name in ["page.html", "poems.js", "scene.js", "audio.js"]:
-        shutil.copyfile(SITE / "src" / name, repo / "src" / name)
-    shutil.copyfile(ROOT / "build" / "poem.woff2", repo / "src" / "fonts" / "poem.woff2")
-    shutil.copyfile(ROOT / "build" / "title.woff2", repo / "src" / "fonts" / "title.woff2")
-    shutil.copyfile(Path(__file__).resolve(), repo / "tools" / "build_site.py")
+    for variant in VARIANTS:
+        target = ROOT / variant["file"]
+        data = render(variant).encode("utf-8")
+        if "--check" in sys.argv:
+            if not target.exists() or target.read_bytes().replace(b"\r\n", b"\n") != data:
+                raise SystemExit(f"{target.name} 需要重新构建")
+        else:
+            target.write_bytes(data)
+        print(target.name, len(data))
     return 0
 
 

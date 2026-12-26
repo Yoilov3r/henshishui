@@ -9,6 +9,8 @@
 
 页面左下角有版本互跳的入口；狂风骤雨版多一个喇叭按钮，点一下才有雷声（浏览器不允许自动出声）。
 
+山景按视口大小绘制，五层山脊之间散布松林和雾气。月下远塔亮着几扇窗，近处的檐灯照亮雨丝，灯影随水波散开。
+
 两个页面都是**单文件**：字体以 base64 内联，双击即可打开，无需服务器、无需联网。
 
 ## 细雨沉沦版
@@ -70,6 +72,15 @@ tools/audio_smoke.js    雷声合成的冒烟测试
 
 ```bash
 python tools/build_site.py     # 需要 src/fonts/*.woff2
+```
+
+构建只需要 Python 3，输出位于仓库根目录。运行以下命令可核对产物、测试音效逻辑并用本机 Chrome 检查两个页面。浏览器测试会在 shots 目录保存六张截图。
+
+```bash
+python tools/build_site.py --check
+node tools/audio_smoke.js
+python -m pip install playwright
+python tools/check_browser.py
 ```
 
 ## 技术要点

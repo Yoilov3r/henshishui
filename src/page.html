@@ -26,7 +26,8 @@
   }
   html { overflow: hidden; height: 100%; }
   body { height: 100%; overflow: hidden; }
-  body.scrollable { overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+  html.scrollable { overflow-y: auto; overflow-x: hidden; }
+  body.scrollable { overflow: visible; }
   #scene {
     position: fixed;
     left: 0;
@@ -37,41 +38,32 @@
   #spacer { position: relative; width: 100%; pointer-events: none; }
   #chrome {
     position: fixed;
-    left: 14px;
-    bottom: 14px;
     z-index: 3;
+    left: max(16px, env(safe-area-inset-left));
+    bottom: max(12px, env(safe-area-inset-bottom));
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-family: system-ui, "Microsoft YaHei", sans-serif;
+    gap: 12px;
   }
-  #chrome .ctl {
+  #chrome [hidden] { display:none }
+  .ctl {
     display: inline-flex;
+    gap: 8px;
     align-items: center;
-    gap: 6px;
-    height: 30px;
-    padding: 0 10px;
-    border-radius: 8px;
-    border: 1px solid rgba(190, 214, 214, 0.16);
-    background: rgba(6, 14, 18, 0.42);
-    color: rgba(214, 228, 226, 0.62);
-    font-size: 12px;
-    line-height: 1;
-    letter-spacing: 0;
+    min-height: 40px;
+    padding: 0 8px;
+    color: #dfded0;
+    text-shadow: 0 1px 4px #000;
+    background: linear-gradient(90deg,#071218a3,transparent);
+    border: 0;
+    border-inline-start: 2px solid #b14b31;
+    font: 14px KaiTi, STKaiti, serif;
+    letter-spacing: .16em;
     text-decoration: none;
     cursor: pointer;
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    transition: color 220ms ease, border-color 220ms ease, background 220ms ease;
   }
-  #chrome .ctl:hover, #chrome .ctl:focus-visible {
-    color: rgba(238, 246, 244, 0.95);
-    border-color: rgba(214, 236, 234, 0.42);
-    background: rgba(10, 22, 27, 0.62);
-    outline: none;
-  }
-  #chrome .ctl svg { width: 15px; height: 15px; flex: none; }
-  #sound { padding: 0 8px; }
+  .ctl:hover, .ctl:focus-visible { color:#ffd4a1; background:#071218bb }
+  .ctl svg { width:16px; height:16px }
   #sound .ico-on { display: none; }
   #sound[data-on="1"] .ico-on { display: inline; }
   #sound[data-on="1"] .ico-off { display: none; }
@@ -116,6 +108,8 @@
   var still = params.get('still') === '1';
   var forcedT = params.has('t') ? parseFloat(params.get('t')) : null;
   var forcedLevel = params.has('level') ? parseFloat(params.get('level')) : null;
+  if (!Number.isFinite(forcedT) || forcedT < 0) forcedT = null;
+  if (!Number.isFinite(forcedLevel)) forcedLevel = null;
   var engine = null, last = 0, running = false;
   var audio = null, soundBtn = document.getElementById('sound');
 
@@ -140,11 +134,6 @@
       else { audio.enable(); audio.userMuted = false; }
       refreshSound();
     });
-    function firstGesture() {
-      if (!audio.userMuted && !audio.isOn()) { audio.enable(); refreshSound(); }
-    }
-    window.addEventListener('pointerdown', firstGesture, { passive: true });
-    window.addEventListener('keydown', firstGesture);
     document.addEventListener('visibilitychange', function () { audio.setHidden(document.hidden); });
   }
 
@@ -180,25 +169,18 @@
   function resize() {
     if (!engine) return;
     var v = readViewport();
-    var keep = engine.level();
     var info = engine.resize(v.w, v.h, v.dpr);
     engine.setElapsed(engine.state().t);
     applyLayout(info);
-    if (forcedLevel !== null) engine.setElapsed(window.RainScene.timeForLevel(forcedLevel));
-    else if (keep > 0) { /* 保持当前水位 */ }
+    if (still) engine.draw();
   }
 
   function frame(now) {
-    if (!running) return;
-    if (!last) last = now;
-    var dt = (now - last) / 1000;
+    if (!running || document.hidden || now === last) return;
+    if (last && !still) engine.advance((now-last)/1000);
     last = now;
-    if (document.hidden) dt = 0;
-    if (dt > 0.25) dt = 0.25;
-    if (!still) engine.advance(dt);
     engine.draw();
-    if (still) { running = false; return; }
-    requestAnimationFrame(frame);
+    if (!still) requestAnimationFrame(frame);
   }
 
   function buildLibretto() {
@@ -232,17 +214,21 @@
     var v = readViewport();
     var info = engine.resize(v.w, v.h, v.dpr);
     applyLayout(info);
-    if (forcedLevel !== null) engine.setElapsed(window.RainScene.timeForLevel(forcedLevel));
+    if (forcedLevel !== null) engine.setElapsed(window.RainScene.timeForLevel(forcedLevel, MODE));
     else if (forcedT !== null) engine.setElapsed(forcedT);
-    engine.simulate(still ? 6 : 3.2);
+    engine.simulate(0.65, 1/30);
     if (still && params.get('bolt') === '1') engine.strike();
     canvas.classList.add('ready');
     window.__rainEngine = engine;
     buildLibretto();
     window.addEventListener('resize', debounce(resize, 220), { passive: true });
     window.addEventListener('orientationchange', debounce(resize, 320), { passive: true });
-    window.addEventListener('scroll', function () { engine.setScroll(window.scrollY || 0); }, { passive: true });
-    document.addEventListener('visibilitychange', function () { last = 0; });
+    window.addEventListener('scroll', function () { engine.setScroll(window.scrollY || 0); if (still) engine.draw(); }, { passive: true });
+    document.addEventListener('visibilitychange', function () {
+      last = 0;
+      running = !document.hidden;
+      if (running) requestAnimationFrame(frame);
+    });
     running = true;
     requestAnimationFrame(frame);
   }
@@ -263,7 +249,7 @@
     ]);
   }
   var guard = new Promise(function (r) { setTimeout(r, 2500); });
-  Promise.race([ready, guard]).then(start).catch(start);
+  Promise.race([ready, guard]).then(start, start);
 })();
 </script>
 </body>

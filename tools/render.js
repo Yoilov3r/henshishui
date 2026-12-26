@@ -6,12 +6,12 @@ const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
 const root = path.resolve(__dirname, '..');
 globalThis.__createCanvas = (w, h) => createCanvas(w, h);
 
-GlobalFonts.registerFromPath(path.join(root, 'fonts/MaShanZheng-Regular.ttf'), 'PoemKai');
-GlobalFonts.registerFromPath(path.join(root, 'fonts/ZhiMangXing-Regular.ttf'), 'TitleXing');
+GlobalFonts.registerFromPath(path.join(root, 'src/fonts/poem.woff2'), 'PoemKai');
+GlobalFonts.registerFromPath(path.join(root, 'src/fonts/title.woff2'), 'TitleXing');
 GlobalFonts.registerFromPath('C:/Windows/Fonts/simkai.ttf', 'KaiTi');
 
-require(path.join(root, 'site/src/poems.js'));
-require(path.join(root, 'site/src/scene.js'));
+require(path.join(root, 'src/poems.js'));
+require(path.join(root, 'src/scene.js'));
 
 const args = {};
 process.argv.slice(2).forEach((a) => {

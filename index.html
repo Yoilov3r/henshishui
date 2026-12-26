@@ -26,7 +26,8 @@
   }
   html { overflow: hidden; height: 100%; }
   body { height: 100%; overflow: hidden; }
-  body.scrollable { overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+  html.scrollable { overflow-y: auto; overflow-x: hidden; }
+  body.scrollable { overflow: visible; }
   #scene {
     position: fixed;
     left: 0;
@@ -37,41 +38,32 @@
   #spacer { position: relative; width: 100%; pointer-events: none; }
   #chrome {
     position: fixed;
-    left: 14px;
-    bottom: 14px;
     z-index: 3;
+    left: max(16px, env(safe-area-inset-left));
+    bottom: max(12px, env(safe-area-inset-bottom));
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-family: system-ui, "Microsoft YaHei", sans-serif;
+    gap: 12px;
   }
-  #chrome .ctl {
+  #chrome [hidden] { display:none }
+  .ctl {
     display: inline-flex;
+    gap: 8px;
     align-items: center;
-    gap: 6px;
-    height: 30px;
-    padding: 0 10px;
-    border-radius: 8px;
-    border: 1px solid rgba(190, 214, 214, 0.16);
-    background: rgba(6, 14, 18, 0.42);
-    color: rgba(214, 228, 226, 0.62);
-    font-size: 12px;
-    line-height: 1;
-    letter-spacing: 0;
+    min-height: 40px;
+    padding: 0 8px;
+    color: #dfded0;
+    text-shadow: 0 1px 4px #000;
+    background: linear-gradient(90deg,#071218a3,transparent);
+    border: 0;
+    border-inline-start: 2px solid #b14b31;
+    font: 14px KaiTi, STKaiti, serif;
+    letter-spacing: .16em;
     text-decoration: none;
     cursor: pointer;
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    transition: color 220ms ease, border-color 220ms ease, background 220ms ease;
   }
-  #chrome .ctl:hover, #chrome .ctl:focus-visible {
-    color: rgba(238, 246, 244, 0.95);
-    border-color: rgba(214, 236, 234, 0.42);
-    background: rgba(10, 22, 27, 0.62);
-    outline: none;
-  }
-  #chrome .ctl svg { width: 15px; height: 15px; flex: none; }
-  #sound { padding: 0 8px; }
+  .ctl:hover, .ctl:focus-visible { color:#ffd4a1; background:#071218bb }
+  .ctl svg { width:16px; height:16px }
   #sound .ico-on { display: none; }
   #sound[data-on="1"] .ico-on { display: inline; }
   #sound[data-on="1"] .ico-off { display: none; }
@@ -188,7 +180,7 @@
     storm: {
       poolAt: 3, fullAt: 10, exponent: 0.95,
       rainDensity: 1.8, rainSpeed: 1.4, rainLen: 1.55, rainAlpha: 1.3, wind: 3.0, wave: 2.1, spray: 1.7,
-      fog: 1.5, lightning: true, crackAt: 9.5, crackFullAt: 62
+      fog: 1.5, lightning: true, crackAt: 10, crackFullAt: 62
     }
   };
 
@@ -480,108 +472,107 @@
 
   /* -------------------------------------------------------------- 静态底 */
 
-  function buildBackdrop(w, h, seed) {
+  function buildBackdrop(w, h, seed, mode) {
     var canvas = makeCanvas(w, h);
     var ctx = canvas.getContext('2d');
     var rand = makeRand(seed);
 
-    var sky = ctx.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0.00, '#04070a');
-    sky.addColorStop(0.34, '#071016');
-    sky.addColorStop(0.62, '#0a1720');
-    sky.addColorStop(0.84, '#08131a');
-    sky.addColorStop(1.00, '#050a0d');
+    // 从山谷的天光到近岸，按景深逐层落墨。只在视口变化时绘制。
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    const storm = mode === 'storm';
+    sky.addColorStop(0, '#040b12');
+    sky.addColorStop(.39, storm ? '#192439' : '#142e38');
+    sky.addColorStop(.7, storm ? '#536079' : '#577d80');
+    sky.addColorStop(1, '#050e14');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
-    var moonX = w * 0.74, moonY = h * 0.15, moonR = Math.max(18, h * 0.033);
-    var halo = ctx.createRadialGradient(moonX, moonY, moonR * 0.6, moonX, moonY, moonR * 9);
-    halo.addColorStop(0, 'rgba(190,210,206,0.10)');
-    halo.addColorStop(0.35, 'rgba(150,180,180,0.045)');
-    halo.addColorStop(1, 'rgba(120,150,155,0)');
-    ctx.fillStyle = halo;
-    ctx.fillRect(0, 0, w, h);
-    ctx.beginPath();
-    ctx.arc(moonX, moonY, moonR, 0, TAU);
-    ctx.fillStyle = 'rgba(206,222,214,0.13)';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(moonX + moonR * 0.5, moonY + moonR * 0.6, moonR * 1.5, moonR * 0.62, -0.28, 0, TAU);
-    ctx.fillStyle = 'rgba(6,12,16,0.72)';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(moonX - moonR * 0.9, moonY - moonR * 0.7, moonR * 2.2, moonR * 0.5, 0.18, 0, TAU);
-    ctx.fillStyle = 'rgba(8,14,18,0.5)';
-    ctx.fill();
-
-    // 云带：几道极暗的横向晕，给夜空一点层次
-    for (var ci = 0; ci < 5; ci++) {
-      var cy = h * (0.055 + ci * 0.055) + rand() * h * 0.02;
-      var cx = rand() * w;
-      var crx = w * (0.32 + rand() * 0.34);
-      var cry = h * (0.022 + rand() * 0.022);
-      var cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, 1);
-      cg.addColorStop(0, 'rgba(4,8,11,' + (0.34 + rand() * 0.22).toFixed(3) + ')');
-      cg.addColorStop(0.6, 'rgba(5,10,13,0.18)');
-      cg.addColorStop(1, 'rgba(6,12,15,0)');
+    function haze(x, y, rx, ry, color) {
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(crx, cry);
-      ctx.fillStyle = cg;
-      ctx.beginPath();
-      ctx.arc(0, 0, 1, 0, TAU);
-      ctx.fill();
+      ctx.translate(x, y);
+      ctx.scale(rx, ry);
+      const g = ctx.createRadialGradient(0,0,0,0,0,1);
+      g.addColorStop(0, color);
+      g.addColorStop(1, 'transparent');
+      ctx.fillStyle = g;
+      ctx.fillRect(-1,-1,2,2);
       ctx.restore();
     }
 
-    var layers = [
-      { base: 0.560, amp: 0.085, color: 'rgba(16,30,38,0.55)', seg: 9 },
-      { base: 0.665, amp: 0.105, color: 'rgba(10,20,26,0.72)', seg: 8 },
-      { base: 0.790, amp: 0.085, color: 'rgba(5,10,13,0.88)', seg: 7 }
-    ];
-    for (var li = 0; li < layers.length; li++) {
-      var L = layers[li];
-      var baseY = h * L.base;
-      var amp = h * L.amp;
-      var pts = [];
-      for (var i = 0; i <= L.seg; i++) {
-        var px = (i / L.seg) * (w + 8) - 4;
-        var ph = rand() * TAU;
-        var py = baseY - amp * (0.52 + 0.48 * Math.sin(i * 1.05 + ph)) - amp * 0.22 * Math.sin(i * 2.7 + ph * 1.7);
-        pts.push([px, py]);
+    const unit = Math.min(w,h);
+    const mx = w*.23, my = h*.48;
+    haze(mx,my,unit*.44,unit*.33,'rgba(179,213,204,.22)');
+    ctx.fillStyle = storm ? '#b1c4dc24' : '#fff0cb40';
+    ctx.beginPath();
+    ctx.arc(mx,my,unit*.064,0,Math.PI*2);
+    ctx.fill();
+    for (let j=0;j<19;j++)
+      haze(mx+(rand()-.5)*unit*.4,my+(rand()-.5)*unit*.16,unit*.22,unit*(.01+rand()*.025),'#12263530');
+
+    function pine(x,y,size) {
+      ctx.fillRect(x,y-size,1,size+2);
+      for (let k=1;k<=9;k++) {
+        const span = size*(.04+k*.019)*(.6+rand()*.65);
+        const top = y-size+k*size*.084;
+        ctx.beginPath();
+        ctx.moveTo(x,top-size*.13);
+        ctx.lineTo(x-span,top+size*.09);
+        ctx.lineTo(x+span*.85,top+size*.06);
+        ctx.fill();
       }
+    }
+
+    const inks = ['#344f5b','#213d49','#112934','#091921','#051016'];
+    for (let layer=0;layer<5;layer++) {
+      const base = h*(.55+layer*.097);
+      const phase = 4.3*layer;
+      function ridge(x) {
+        const u = x/w;
+        let v = Math.sin(u*8+phase)*.062 + Math.sin(u*17-phase)*.029;
+        for (let j=1;j<7;j++)
+          v += Math.sin(u*23*Math.pow(2,j)+phase+j)*.032/Math.pow(1.72,j);
+        return base+v*h*(1-layer*.105);
+      }
+      ctx.fillStyle = inks[layer];
       ctx.beginPath();
-      ctx.moveTo(-4, h + 4);
-      ctx.lineTo(pts[0][0], pts[0][1]);
-      for (var q = 1; q < pts.length; q++) {
-        var prev = pts[q - 1], cur = pts[q];
-        ctx.quadraticCurveTo((prev[0] + cur[0]) / 2, Math.min(prev[1], cur[1]), cur[0], cur[1]);
-      }
-      ctx.lineTo(w + 4, h + 4);
-      ctx.closePath();
-      ctx.fillStyle = L.color;
+      ctx.moveTo(0,h);
+      for(let x=0;x<=w;x++) ctx.lineTo(x,ridge(x)+rand()*1.8);
+      ctx.lineTo(w,h);
       ctx.fill();
+      if(layer>=2) {
+        for(let x=0;x<w;x+=1+rand()*5)
+          pine(x,ridge(x)+2,unit*(.003+Math.pow(rand(),4)*.004*layer*layer));
+      }
+      if(layer===2) {
+        const tx=w*.73, ty=ridge(tx)+3, size=unit*.046;
+        ctx.save();
+        ctx.translate(tx,ty);
+        ctx.scale(size,size);
+        ctx.fillRect(-.02,-3.7,.04,3.8);
+        for(let i=0;i<5;i++) {
+          ctx.fillStyle = inks[layer];
+          ctx.fillRect(-.37,-.54,.74,.59);
+          ctx.beginPath();
+          ctx.moveTo(-.84,-.72);
+          ctx.quadraticCurveTo(-.64,-.52,0,-1.03);
+          ctx.quadraticCurveTo(.64,-.52,.84,-.72);
+          ctx.quadraticCurveTo(.63,-.32,0,-.41);
+          ctx.quadraticCurveTo(-.63,-.32,-.84,-.72);
+          ctx.fill();
+          ctx.fillStyle = '#f3b474';
+          for(let j=-1;j<=1;j++) if(rand()>.26) ctx.fillRect(j*.21-.04,-.32,.075,.16);
+          ctx.translate(0,-.64);
+          ctx.scale(.89,.94);
+        }
+        ctx.restore();
+        haze(tx,ty-size*1.6,size*1.5,size*2.2,'#ffb66a21');
+      }
+      if(layer<4) for(let j=0;j<9;j++)
+        haze(rand()*w,base+h*rand()*.1,w*.34,h*(.018+rand()*.055),'#97b9be23');
     }
-
-    drawEave(ctx, w, h);
-
-    // 远水：山脚下一线反光
-    var river = ctx.createLinearGradient(0, h * 0.70, 0, h * 0.82);
-    river.addColorStop(0, 'rgba(120,158,164,0)');
-    river.addColorStop(0.42, 'rgba(126,164,170,0.055)');
-    river.addColorStop(1, 'rgba(96,132,140,0)');
-    ctx.fillStyle = river;
-    ctx.fillRect(0, h * 0.70, w, h * 0.12);
-
-    for (var b = 0; b < 9; b++) {
-      var bx = rand() * w, by = rand() * h;
-      var br = (0.10 + rand() * 0.22) * h;
-      var g = ctx.createRadialGradient(bx, by, 0, bx, by, br);
-      g.addColorStop(0, 'rgba(3,6,8,' + (0.05 + rand() * 0.07).toFixed(3) + ')');
-      g.addColorStop(1, 'rgba(3,6,8,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(bx - br, by - br, br * 2, br * 2);
-    }
+    ctx.fillStyle = storm ? '#060a1c57' : '#020c1345';
+    ctx.fillRect(0,0,w,h);
+    drawEave(ctx,w,h);
     return canvas;
   }
 
@@ -753,7 +744,7 @@
     var level = 0, waterY = 0, scrollY = 0;
     var surge = 0, surgeVel = 0;
     var density = 1, avgDt = 16;
-    var postLayer = null, waterStrip = null, glowCool = null, glowWarm = null;
+    var postLayer = null, glowCool = null, glowWarm = null;
     var foamSeeds = [], silt = [], riseRate = 0, tearScale = 1;
 
     function levelFor(sec) {
@@ -831,7 +822,7 @@
       rand = makeRand(seed);
       layout = computeLayout(w, h, poems);
       textLayer = renderTextLayer(layout, families, dpr);
-      backdrop = buildBackdrop(Math.round(w), Math.round(h), seed + 7);
+      backdrop = buildBackdrop(Math.round(w), Math.round(h), seed + 7, opts.mode);
       lanterns = lanternSet(w, h);
       var sw = Math.max(1, Math.round(w)), sh = Math.max(1, Math.round(h));
       if (scratch.width < sw || scratch.height < sh) {
@@ -861,18 +852,12 @@
       glowCool = buildGlow(178, 226, 224);
       glowWarm = buildGlow(234, 170, 92);
       postLayer = buildPostLayer();
-      waterStrip = makeCanvas(2, Math.max(2, h));
+
       seedDrops(true);
     }
 
-    /* 水位渐变条：每帧只烘一条 2×h 的渐变，然后用 pattern 铺水体裁剪区 */
-    function waterGradientPattern() {
-      var sh = Math.max(2, h);
-      if (waterStrip.height !== sh) waterStrip = makeCanvas(2, sh);
-      var sc = waterStrip.getContext('2d');
-      sc.setTransform(1, 0, 0, 1, 0, 0);
-      sc.clearRect(0, 0, 2, sh);
-      var g = sc.createLinearGradient(0, waterY - 2, 0, h + 2);
+    function waterGradient() {
+      var g = ctx.createLinearGradient(0, waterY - 2, 0, h + 2);
       var topA = 0.30;
       var midA = clamp(0.46 + level * 0.24, 0.46, 0.78);
       var botA = clamp(0.78 + level * 0.10, 0.78, 0.9);
@@ -881,10 +866,7 @@
       g.addColorStop(0.42, 'rgba(22,58,68,' + midA.toFixed(3) + ')');
       g.addColorStop(0.75, 'rgba(9,28,34,' + botA.toFixed(3) + ')');
       g.addColorStop(1, 'rgba(4,14,18,' + botA.toFixed(3) + ')');
-      sc.fillStyle = g;
-      sc.fillRect(0, 0, 2, sh);
-      var pat = ctx.createPattern(waterStrip, 'repeat-y');
-      return pat;
+      return g;
     }
 
     function dropTarget() {
@@ -1070,8 +1052,10 @@
     }
 
     function advance(dt) {
-      dt = clamp(dt, 0.001, 0.05);
+      if (!(dt > 0)) return;
       t += dt;
+      // 慢帧仍计入真实时长，粒子积分保持稳定。
+      dt = Math.min(dt, .05);
       animT += dt;
       var prev = level;
       level = levelFor(t);
@@ -1549,7 +1533,7 @@
       ctx.lineTo(w + 3, h + 4);
       ctx.lineTo(-3, h + 4);
       ctx.closePath();
-      ctx.fillStyle = waterGradientPattern();
+      ctx.fillStyle = waterGradient();
       ctx.fill();
       if (depth > 10) {
         ctx.save();
@@ -2045,15 +2029,13 @@
     create: create,
     POOL_AT: POOL_AT,
     FULL_AT: FULL_AT,
-    levelFor: function (sec) {
-      if (sec <= POOL_AT) return 0;
-      var u = clamp((sec - POOL_AT) / (FULL_AT - POOL_AT), 0, 1);
-      return Math.pow(u, 1.12);
+    levelFor: function (sec, mode) {
+      const m = MODES[mode] || MODES.calm;
+      return Math.pow(clamp((sec-m.poolAt)/(m.fullAt-m.poolAt),0,1),m.exponent);
     },
-    timeForLevel: function (lv) {
-      var v = clamp(lv, 0, 1);
-      if (v <= 0) return POOL_AT;
-      return POOL_AT + (FULL_AT - POOL_AT) * Math.pow(v, 1 / 1.12);
+    timeForLevel: function (lv, mode) {
+      const m = MODES[mode] || MODES.calm;
+      return lerp(m.poolAt,m.fullAt,Math.pow(clamp(lv,0,1),1/m.exponent));
     }
   };
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -2069,6 +2051,8 @@
   var still = params.get('still') === '1';
   var forcedT = params.has('t') ? parseFloat(params.get('t')) : null;
   var forcedLevel = params.has('level') ? parseFloat(params.get('level')) : null;
+  if (!Number.isFinite(forcedT) || forcedT < 0) forcedT = null;
+  if (!Number.isFinite(forcedLevel)) forcedLevel = null;
   var engine = null, last = 0, running = false;
   var audio = null, soundBtn = document.getElementById('sound');
 
@@ -2093,11 +2077,6 @@
       else { audio.enable(); audio.userMuted = false; }
       refreshSound();
     });
-    function firstGesture() {
-      if (!audio.userMuted && !audio.isOn()) { audio.enable(); refreshSound(); }
-    }
-    window.addEventListener('pointerdown', firstGesture, { passive: true });
-    window.addEventListener('keydown', firstGesture);
     document.addEventListener('visibilitychange', function () { audio.setHidden(document.hidden); });
   }
 
@@ -2133,25 +2112,18 @@
   function resize() {
     if (!engine) return;
     var v = readViewport();
-    var keep = engine.level();
     var info = engine.resize(v.w, v.h, v.dpr);
     engine.setElapsed(engine.state().t);
     applyLayout(info);
-    if (forcedLevel !== null) engine.setElapsed(window.RainScene.timeForLevel(forcedLevel));
-    else if (keep > 0) { /* 保持当前水位 */ }
+    if (still) engine.draw();
   }
 
   function frame(now) {
-    if (!running) return;
-    if (!last) last = now;
-    var dt = (now - last) / 1000;
+    if (!running || document.hidden || now === last) return;
+    if (last && !still) engine.advance((now-last)/1000);
     last = now;
-    if (document.hidden) dt = 0;
-    if (dt > 0.25) dt = 0.25;
-    if (!still) engine.advance(dt);
     engine.draw();
-    if (still) { running = false; return; }
-    requestAnimationFrame(frame);
+    if (!still) requestAnimationFrame(frame);
   }
 
   function buildLibretto() {
@@ -2185,17 +2157,21 @@
     var v = readViewport();
     var info = engine.resize(v.w, v.h, v.dpr);
     applyLayout(info);
-    if (forcedLevel !== null) engine.setElapsed(window.RainScene.timeForLevel(forcedLevel));
+    if (forcedLevel !== null) engine.setElapsed(window.RainScene.timeForLevel(forcedLevel, MODE));
     else if (forcedT !== null) engine.setElapsed(forcedT);
-    engine.simulate(still ? 6 : 3.2);
+    engine.simulate(0.65, 1/30);
     if (still && params.get('bolt') === '1') engine.strike();
     canvas.classList.add('ready');
     window.__rainEngine = engine;
     buildLibretto();
     window.addEventListener('resize', debounce(resize, 220), { passive: true });
     window.addEventListener('orientationchange', debounce(resize, 320), { passive: true });
-    window.addEventListener('scroll', function () { engine.setScroll(window.scrollY || 0); }, { passive: true });
-    document.addEventListener('visibilitychange', function () { last = 0; });
+    window.addEventListener('scroll', function () { engine.setScroll(window.scrollY || 0); if (still) engine.draw(); }, { passive: true });
+    document.addEventListener('visibilitychange', function () {
+      last = 0;
+      running = !document.hidden;
+      if (running) requestAnimationFrame(frame);
+    });
     running = true;
     requestAnimationFrame(frame);
   }
@@ -2216,7 +2192,7 @@
     ]);
   }
   var guard = new Promise(function (r) { setTimeout(r, 2500); });
-  Promise.race([ready, guard]).then(start).catch(start);
+  Promise.race([ready, guard]).then(start, start);
 })();
 </script>
 </body>

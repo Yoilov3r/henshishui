@@ -57,7 +57,7 @@ class FakeCtx {
 
 globalThis.AudioContext = FakeCtx;
 globalThis.window = globalThis;
-require(path.join(root, 'site/src/audio.js'));
+require(path.join(root, 'src/audio.js'));
 
 const api = globalThis.RainAudio.create();
 if (api.isOn()) throw new Error('应该默认静音');

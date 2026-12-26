@@ -11,7 +11,7 @@ process.argv.slice(2).forEach((a) => {
   if (m) args[m[1]] = m[2];
 });
 
-const htmlPath = args.html || path.join(root, 'repo/index.html');
+const htmlPath = args.html || path.join(root, 'index.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
 const out = args.out || path.join(root, 'shots/page.png');
 const W = parseInt(args.w || '1440', 10);
@@ -20,8 +20,8 @@ const search = args.search || '?still=1';
 const frames = parseInt(args.frames || '1', 10);
 const dtMs = parseFloat(args.dt || '16.7');
 
-GlobalFonts.registerFromPath(path.join(root, 'fonts/MaShanZheng-Regular.ttf'), 'PoemKai');
-GlobalFonts.registerFromPath(path.join(root, 'fonts/ZhiMingXing-Regular.ttf'), 'TitleXing');
+GlobalFonts.registerFromPath(path.join(root, 'src/fonts/poem.woff2'), 'PoemKai');
+GlobalFonts.registerFromPath(path.join(root, 'src/fonts/title.woff2'), 'TitleXing');
 GlobalFonts.registerFromPath('C:/Windows/Fonts/simkai.ttf', 'KaiTi');
 
 function makeEl(tag) {
